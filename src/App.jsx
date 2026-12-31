@@ -10,6 +10,9 @@ import {
   ShieldCheck,
   CheckCircle2,
   ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  Ban,
 } from 'lucide-react';
 import { calculateFaraid, formatMoney, ZERO } from './utils/faraid';
 
@@ -45,6 +48,49 @@ const DEFAULT_HEIRS = {
   maternalSisters: 0,
 };
 
+const ZERO_HEIRS = {
+  husband: false,
+  wives: 0,
+  sons: 0,
+  daughters: 0,
+  grandsons: 0,
+  granddaughters: 0,
+  father: false,
+  mother: false,
+  grandfather: false,
+  maternalGrandmother: false,
+  paternalGrandmother: false,
+  fullBrothers: 0,
+  fullSisters: 0,
+  paternalBrothers: 0,
+  paternalSisters: 0,
+  maternalBrothers: 0,
+  maternalSisters: 0,
+};
+
+const HEIR_PRESETS = [
+  {
+    id: 'nuclear',
+    label: 'Wife + Kids + Parents',
+    values: { ...ZERO_HEIRS, gender: 'male', wives: 1, sons: 1, daughters: 1, father: true, mother: true },
+  },
+  {
+    id: 'wife-kids',
+    label: 'Wife + 2 Kids',
+    values: { ...ZERO_HEIRS, gender: 'male', wives: 1, sons: 1, daughters: 1 },
+  },
+  {
+    id: 'husband-kids',
+    label: 'Husband + 2 Kids',
+    values: { ...ZERO_HEIRS, gender: 'female', husband: true, sons: 1, daughters: 1 },
+  },
+  {
+    id: 'single-parents',
+    label: 'Single + Parents',
+    values: { ...ZERO_HEIRS, gender: 'male', father: true, mother: true },
+  },
+];
+
 const ASSET_CATEGORIES = [
   'Property / Real Estate',
   'KWSP / EPF',
@@ -63,15 +109,26 @@ const DEBT_CATEGORIES = [
   'Wasiyyah (up to 1/3)',
 ];
 
-function Stepper({ label, value, min = 0, max = 20, onChange }) {
+function Stepper({ label, value, min = 0, max = 20, onChange, blockedReason = '' }) {
+  const isBlocked = Boolean(blockedReason);
   return (
-    <div className="flex items-center justify-between py-1.5">
-      <span className="text-sm text-slate-700">{label}</span>
-      <div className="flex items-center gap-2">
+    <div className={`flex items-center justify-between py-1.5 gap-2 ${isBlocked ? 'opacity-65' : ''}`}>
+      <div className="min-w-0">
+        <span className="text-sm text-slate-700 block leading-snug">{label}</span>
+        {isBlocked && (
+          <span className="inline-flex items-center gap-1 mt-0.5 text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
+            <Ban className="w-2.5 h-2.5 shrink-0" />
+            {blockedReason}
+          </span>
+        )}
+      </div>
+      <div className="flex items-center gap-2 shrink-0">
         <button
           type="button"
           onClick={() => onChange(Math.max(min, value - 1))}
-          className="w-7 h-7 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 text-sm font-medium"
+          disabled={value <= min}
+          aria-label={`Decrease ${label}`}
+          className="w-7 h-7 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-sm font-medium"
         >
           -
         </button>
@@ -79,7 +136,10 @@ function Stepper({ label, value, min = 0, max = 20, onChange }) {
         <button
           type="button"
           onClick={() => onChange(Math.min(max, value + 1))}
-          className="w-7 h-7 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 text-sm font-medium"
+          disabled={value >= max || (isBlocked && value === 0)}
+          title={isBlocked && value === 0 ? blockedReason : undefined}
+          aria-label={`Increase ${label}`}
+          className="w-7 h-7 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-sm font-medium"
         >
           +
         </button>
@@ -91,6 +151,7 @@ function Stepper({ label, value, min = 0, max = 20, onChange }) {
 export default function App() {
   const [activeTab, setActiveTab] = useState('calculator');
   const [state, setState] = useState(DEFAULT_HEIRS);
+  const [showExtendedHeirs, setShowExtendedHeirs] = useState(false);
 
   // Digital Estate Locker state (persisted in localStorage)
   const [lockerItems, setLockerItems] = useState(() => {
@@ -139,6 +200,82 @@ export default function App() {
 
   const { shares, blocked, caseType, caseNote } = useMemo(() => calculateFaraid(state), [state]);
 
+  const extendedSelectedCount = useMemo(() => {
+    return (
+      state.grandsons +
+      state.granddaughters +
+      (state.grandfather ? 1 : 0) +
+      (state.maternalGrandmother ? 1 : 0) +
+      (state.paternalGrandmother ? 1 : 0) +
+      state.fullBrothers +
+      state.fullSisters +
+      state.paternalBrothers +
+      state.paternalSisters +
+      state.maternalBrothers +
+      state.maternalSisters
+    );
+  }, [state]);
+
+  const hajbReasons = useMemo(() => {
+    const hasSons = state.sons > 0;
+    const hasMaleDesc = hasSons || state.grandsons > 0;
+    const hasAnyDesc = hasMaleDesc || state.daughters > 0 || state.granddaughters > 0;
+
+    const fullSibBlocker = state.father
+      ? 'Blocked by Father'
+      : hasMaleDesc
+        ? 'Blocked by male descendant'
+        : '';
+
+    const fullSisAsabah = state.fullBrothers === 0 && state.fullSisters > 0 && hasAnyDesc;
+    const patSibBlocker = fullSibBlocker
+      ? fullSibBlocker
+      : state.fullBrothers > 0
+        ? 'Blocked by Full Brother(s)'
+        : fullSisAsabah
+          ? 'Blocked by Full Sister(s) as Asabah'
+          : '';
+
+    const patSisBlocker = patSibBlocker
+      ? patSibBlocker
+      : state.paternalBrothers === 0 && !hasAnyDesc && state.fullSisters >= 2
+        ? 'Blocked by 2+ Full Sisters'
+        : '';
+
+    const matSibBlocker = hasAnyDesc
+      ? 'Blocked by descendants'
+      : state.father
+        ? 'Blocked by Father'
+        : state.grandfather
+          ? 'Blocked by Grandfather'
+          : '';
+
+    return {
+      grandsons: hasSons ? 'Blocked by Son(s)' : '',
+      granddaughters: hasSons
+        ? 'Blocked by Son(s)'
+        : state.grandsons === 0 && state.daughters >= 2
+          ? 'Blocked by 2+ Daughters'
+          : '',
+      grandfather: state.father ? 'Blocked by Father' : '',
+      maternalGrandmother: state.mother ? 'Blocked by Mother' : '',
+      paternalGrandmother: state.mother ? 'Blocked by Mother' : state.father ? 'Blocked by Father' : '',
+      fullBrothers: fullSibBlocker,
+      fullSisters: fullSibBlocker,
+      paternalBrothers: patSibBlocker,
+      paternalSisters: patSisBlocker,
+      maternalBrothers: matSibBlocker,
+      maternalSisters: matSibBlocker,
+    };
+  }, [state]);
+
+  const applyPreset = (presetValues) => {
+    setState((prev) => ({
+      ...prev,
+      ...presetValues,
+    }));
+  };
+
   const handleAddLockerItem = (e) => {
     e.preventDefault();
     const amt = parseFloat(newItem.amount);
@@ -162,14 +299,10 @@ export default function App() {
   };
 
   const handleReset = () => {
-    setState({
-      ...DEFAULT_HEIRS,
-      wives: 0,
-      sons: 0,
-      daughters: 0,
-      father: false,
-      mother: false,
-    });
+    setState((prev) => ({
+      ...prev,
+      ...ZERO_HEIRS,
+    }));
   };
 
   const handleLeadSubmit = (e) => {
@@ -321,6 +454,22 @@ export default function App() {
                     </button>
                   </div>
                 )}
+
+                <div className="pt-2 border-t border-slate-100">
+                  <div className="text-xs font-medium text-slate-500 mb-2">Quick Scenarios</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {HEIR_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => applyPreset(preset.values)}
+                        className="px-2.5 py-1 text-xs font-medium rounded-full border border-slate-200 bg-slate-50 text-slate-700 hover:bg-teal-50 hover:border-teal-300 hover:text-teal-800 transition"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </section>
 
               <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4 shadow-sm">
@@ -349,22 +498,17 @@ export default function App() {
                 </div>
 
                 <div className="space-y-1 pt-3 border-t border-slate-100">
-                  <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Descendants</div>
+                  <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Children</div>
                   <Stepper label="Sons" value={state.sons} onChange={(v) => setState((s) => ({ ...s, sons: v }))} />
                   <Stepper label="Daughters" value={state.daughters} onChange={(v) => setState((s) => ({ ...s, daughters: v }))} />
-                  <Stepper label="Grandsons (Son's Son)" value={state.grandsons} onChange={(v) => setState((s) => ({ ...s, grandsons: v }))} />
-                  <Stepper label="Granddaughters (Son's Daughter)" value={state.granddaughters} onChange={(v) => setState((s) => ({ ...s, granddaughters: v }))} />
                 </div>
 
                 <div className="space-y-2 pt-3 border-t border-slate-100">
-                  <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Parents &amp; Grandparents</div>
+                  <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Parents</div>
                   <div className="grid grid-cols-2 gap-2">
                     {[
                       ['father', 'Father'],
                       ['mother', 'Mother'],
-                      ['grandfather', 'Paternal Grandfather'],
-                      ['maternalGrandmother', 'Maternal Grandmother'],
-                      ['paternalGrandmother', 'Paternal Grandmother'],
                     ].map(([key, label]) => (
                       <label key={key} className="flex items-center gap-2 text-xs text-slate-700 py-1 cursor-pointer">
                         <input
@@ -379,14 +523,132 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="space-y-1 pt-3 border-t border-slate-100">
-                  <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Siblings</div>
-                  <Stepper label="Full Brothers" value={state.fullBrothers} onChange={(v) => setState((s) => ({ ...s, fullBrothers: v }))} />
-                  <Stepper label="Full Sisters" value={state.fullSisters} onChange={(v) => setState((s) => ({ ...s, fullSisters: v }))} />
-                  <Stepper label="Paternal Brothers" value={state.paternalBrothers} onChange={(v) => setState((s) => ({ ...s, paternalBrothers: v }))} />
-                  <Stepper label="Paternal Sisters" value={state.paternalSisters} onChange={(v) => setState((s) => ({ ...s, paternalSisters: v }))} />
-                  <Stepper label="Maternal Brothers" value={state.maternalBrothers} onChange={(v) => setState((s) => ({ ...s, maternalBrothers: v }))} />
-                  <Stepper label="Maternal Sisters" value={state.maternalSisters} onChange={(v) => setState((s) => ({ ...s, maternalSisters: v }))} />
+                {/* Collapsible Extended Family */}
+                <div className="pt-3 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setShowExtendedHeirs((v) => !v)}
+                    aria-expanded={showExtendedHeirs}
+                    className="w-full flex items-center justify-between gap-2 py-2 px-3 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left transition"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-xs font-semibold text-slate-700 truncate">
+                        Extended Family
+                      </span>
+                      <span className="text-[11px] text-slate-500 hidden sm:inline">
+                        (Grandchildren, Grandparents &amp; Siblings)
+                      </span>
+                      {extendedSelectedCount > 0 && (
+                        <span className="px-1.5 py-0.5 text-[11px] font-semibold rounded-full bg-teal-100 text-teal-800 shrink-0">
+                          {extendedSelectedCount} selected
+                        </span>
+                      )}
+                    </div>
+                    {showExtendedHeirs ? (
+                      <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+                    )}
+                  </button>
+
+                  {showExtendedHeirs && (
+                    <div className="mt-3 space-y-4 pl-1">
+                      <div className="space-y-1">
+                        <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Grandchildren</div>
+                        <Stepper
+                          label="Grandsons (Son's Son)"
+                          value={state.grandsons}
+                          onChange={(v) => setState((s) => ({ ...s, grandsons: v }))}
+                          blockedReason={hajbReasons.grandsons}
+                        />
+                        <Stepper
+                          label="Granddaughters (Son's Daughter)"
+                          value={state.granddaughters}
+                          onChange={(v) => setState((s) => ({ ...s, granddaughters: v }))}
+                          blockedReason={hajbReasons.granddaughters}
+                        />
+                      </div>
+
+                      <div className="space-y-2 pt-3 border-t border-slate-100">
+                        <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Grandparents</div>
+                        <div className="space-y-1.5">
+                          {[
+                            ['grandfather', 'Paternal Grandfather'],
+                            ['maternalGrandmother', 'Maternal Grandmother'],
+                            ['paternalGrandmother', 'Paternal Grandmother'],
+                          ].map(([key, label]) => {
+                            const reason = hajbReasons[key];
+                            const isBlocked = Boolean(reason);
+                            return (
+                              <label
+                                key={key}
+                                className={`flex items-center justify-between gap-2 text-xs py-1 ${
+                                  isBlocked ? 'opacity-65 text-slate-500' : 'text-slate-700 cursor-pointer'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={state[key]}
+                                    disabled={isBlocked && !state[key]}
+                                    onChange={(e) => setState((s) => ({ ...s, [key]: e.target.checked }))}
+                                    className="h-4 w-4 accent-teal-700 rounded disabled:cursor-not-allowed"
+                                  />
+                                  <span>{label}</span>
+                                </div>
+                                {isBlocked && (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
+                                    <Ban className="w-2.5 h-2.5 shrink-0" />
+                                    {reason}
+                                  </span>
+                                )}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1 pt-3 border-t border-slate-100">
+                        <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Siblings</div>
+                        <Stepper
+                          label="Full Brothers"
+                          value={state.fullBrothers}
+                          onChange={(v) => setState((s) => ({ ...s, fullBrothers: v }))}
+                          blockedReason={hajbReasons.fullBrothers}
+                        />
+                        <Stepper
+                          label="Full Sisters"
+                          value={state.fullSisters}
+                          onChange={(v) => setState((s) => ({ ...s, fullSisters: v }))}
+                          blockedReason={hajbReasons.fullSisters}
+                        />
+                        <Stepper
+                          label="Paternal Brothers"
+                          value={state.paternalBrothers}
+                          onChange={(v) => setState((s) => ({ ...s, paternalBrothers: v }))}
+                          blockedReason={hajbReasons.paternalBrothers}
+                        />
+                        <Stepper
+                          label="Paternal Sisters"
+                          value={state.paternalSisters}
+                          onChange={(v) => setState((s) => ({ ...s, paternalSisters: v }))}
+                          blockedReason={hajbReasons.paternalSisters}
+                        />
+                        <Stepper
+                          label="Maternal Brothers"
+                          value={state.maternalBrothers}
+                          onChange={(v) => setState((s) => ({ ...s, maternalBrothers: v }))}
+                          blockedReason={hajbReasons.maternalBrothers}
+                        />
+                        <Stepper
+                          label="Maternal Sisters"
+                          value={state.maternalSisters}
+                          onChange={(v) => setState((s) => ({ ...s, maternalSisters: v }))}
+                          blockedReason={hajbReasons.maternalSisters}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               </section>
             </div>
